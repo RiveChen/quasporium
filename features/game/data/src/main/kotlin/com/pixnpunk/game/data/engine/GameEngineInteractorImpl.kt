@@ -74,6 +74,8 @@ internal class GameEngineInteractorImpl(
     private val counterIntervalMs = atomic(500L)
 
     private val pendingDialog = atomic<CompletableDeferred<DialogResult>?>(null)
+    private val nextDialogId = atomic(0L)
+    private val lastShownImagePath = atomic<VfsPath?>(null)
     private val busySince = atomic<TimeMark?>(null)
 
     private val EngineCommand.isPlayerInput: Boolean
@@ -224,6 +226,7 @@ internal class GameEngineInteractorImpl(
             is EngineCommand.SubmitInputArea -> bridge.onInputAreaClicked(command.text)
 
             is EngineCommand.RestartGame -> {
+                lastShownImagePath.value = null
                 _state.value = GameState.Loading()
                 audioService.closeAllFiles()
 
@@ -240,6 +243,7 @@ internal class GameEngineInteractorImpl(
                         vfsProvider.resolve(unResolveDir) ?: return
                     }
 
+                lastShownImagePath.value = null
                 _state.value = GameState.Loading()
                 audioService.closeAllFiles()
 
@@ -326,15 +330,16 @@ internal class GameEngineInteractorImpl(
         if (!isShutdown.value) {
             updateDialogState(
                 EngineDialog.Error(
-                    e.message ?: e::class.java.simpleName
+                    details = e.message ?: e::class.java.simpleName,
+                    id = nextDialogId.incrementAndGet()
                 )
             )
         }
     }
 
     private fun completeDialog(result: DialogResult) {
-        pendingDialog.getAndSet(null)?.complete(result)
         updateDialogState(null)
+        pendingDialog.getAndSet(null)?.complete(result)
     }
 
     private fun awaitDialog(dialog: EngineDialog): DialogResult =
@@ -362,25 +367,34 @@ internal class GameEngineInteractorImpl(
         awaitDialog(dialog)
     }
 
-    override fun onError(details: String) = showBlockingDialog(EngineDialog.Error(details))
-
-    override fun onShowMessage(text: String) = showBlockingDialog(EngineDialog.Message(text))
-
-    override fun onShowImage(path: String): Unit = showBlockingDialog(
-        EngineDialog.Picture(resolveVfs(path) ?: return)
+    override fun onError(details: String) = showBlockingDialog(
+        EngineDialog.Error(details, nextDialogId.incrementAndGet())
     )
 
+    override fun onShowMessage(text: String) = showBlockingDialog(
+        EngineDialog.Message(text, nextDialogId.incrementAndGet())
+    )
+
+    override fun onShowImage(path: String) {
+        val vfsPath = resolveVfs(path) ?: return
+        if (lastShownImagePath.getAndSet(vfsPath) == vfsPath) return
+        showBlockingDialog(
+            EngineDialog.Picture(vfsPath, nextDialogId.incrementAndGet())
+        )
+    }
+
     override fun onInputBox(prompt: String): String =
-        when (val result = awaitDialog(EngineDialog.Input(prompt))) {
+        when (val result = awaitDialog(EngineDialog.Input(prompt, nextDialogId.incrementAndGet()))) {
             is DialogResult.Input -> result.text
             else -> ""
         }
 
     override fun onShowMenu(items: List<RawItem>): Int {
         val menu = EngineDialog.Menu(
-            items.map {
+            items = items.map {
                 InteractableItem(it.text, resolveVfs(it.imagePath))
-            }
+            },
+            id = nextDialogId.incrementAndGet()
         )
         return when (val result = awaitDialog(menu)) {
             is DialogResult.MenuItem -> result.index
@@ -423,6 +437,7 @@ internal class GameEngineInteractorImpl(
                 onError("Failed to load extension: $path")
             }
         } else {
+            lastShownImagePath.value = null
             _state.value = GameState.Loading()
             audioService.closeAllFiles()
             vfsProvider.setGameRoot(file.uriPath)

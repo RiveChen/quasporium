@@ -58,6 +58,11 @@ class GameEngineInteractorImplTest {
                     log += "input=" + engineListener.onInputBox("1")
                     log += "input2=" + engineListener.onInputBox("2")
                 }
+                ACTION_TWO_SAME_IMAGES -> {
+                    engineListener.onShowImage("pic.png")
+                    engineListener.onShowImage("pic.png")
+                    log += "imagesDone"
+                }
                 ACTION_FAILING -> throw IllegalStateException("native call failed")
                 ACTION_BLOCKING -> release.await(3, TimeUnit.SECONDS)
             }
@@ -204,6 +209,7 @@ class GameEngineInteractorImplTest {
         const val ACTION_TWO_INPUTS = 4
         const val ACTION_FAILING = 5
         const val ACTION_BLOCKING = 6
+        const val ACTION_TWO_SAME_IMAGES = 7
     }
 
     @After
@@ -225,6 +231,37 @@ class GameEngineInteractorImplTest {
 
         assertTrue("engine continues after dismiss: $log", waitUntil { "action$ACTION_SIMPLE" in log })
         assertEquals(listOf("init", "action0", "input=", "action1"), log.toList())
+    }
+
+    @Test
+    fun consecutiveInputsBothShowAndComplete() {
+        val engine = newEngine()
+        engine.submitCommand(EngineCommand.ExecuteAction(ACTION_TWO_INPUTS))
+        assertTrue(waitUntil { (engine.state.value.activeDialog as? EngineDialog.Input)?.prompt == "1" })
+        val firstId = (engine.state.value.activeDialog as EngineDialog.Input).id
+
+        engine.submitCommand(EngineCommand.SubmitInput("a"))
+        assertTrue(waitUntil { (engine.state.value.activeDialog as? EngineDialog.Input)?.prompt == "2" })
+        val secondId = (engine.state.value.activeDialog as EngineDialog.Input).id
+        assertTrue(secondId != firstId)
+
+        engine.submitCommand(EngineCommand.SubmitInput("b"))
+        engine.submitCommand(EngineCommand.ExecuteAction(ACTION_SIMPLE))
+
+        assertTrue("$log", waitUntil { "action$ACTION_SIMPLE" in log })
+        assertEquals(listOf("init", "action4", "input=a", "input2=b", "action1"), log.toList())
+    }
+
+    @Test
+    fun consecutiveSameImageIsNotShownTwice() {
+        val engine = newEngine(AnyFiles)
+        engine.submitCommand(EngineCommand.ExecuteAction(ACTION_TWO_SAME_IMAGES))
+        assertTrue(waitUntil { engine.state.value.activeDialog is EngineDialog.Picture })
+
+        engine.submitCommand(EngineCommand.DismissDialog)
+
+        assertTrue("$log", waitUntil { "imagesDone" in log })
+        assertEquals(null, engine.state.value.activeDialog)
     }
 
     @Test

@@ -157,21 +157,26 @@ class RealGameComponent(
                 onCleanError = ::onCleanError,
                 inputValue = {
                     isAnswered = true
+                    dialogNavigation.dismiss()
                     onInputValue(it)
                 },
                 confirmMessage = {
                     isAnswered = true
-                    onConfirmMessage(it)
+                    val link = config.link
+                    dialogNavigation.dismiss()
+                    onConfirmMessage(it, link)
                 },
                 declineMessage = {
                     isAnswered = true
+                    dialogNavigation.dismiss()
                     onDeclineMessage(it)
                 },
                 onDismissed = {
                     if (!isAnswered) {
+                        isAnswered = true
+                        dialogNavigation.dismiss()
                         engineInteractor.submitCommand(EngineCommand.DismissDialog)
                     }
-                    dialogNavigation.dismiss()
                 }
             )
         }
@@ -393,7 +398,7 @@ class RealGameComponent(
         }
     }
 
-    private fun onConfirmMessage(value: OutputStateValue) {
+    private fun onConfirmMessage(value: OutputStateValue, link: String? = null) {
         when (value.state) {
             OutputState.OUTPUT_RESTART_GAME ->
                 engineInteractor.submitCommand(EngineCommand.RestartGame)
@@ -411,8 +416,7 @@ class RealGameComponent(
                 _uiState.update { it.copy(isAppRestartRequested = true) }
 
             OutputState.OUTPUT_OPEN_LINK -> {
-                val url =
-                    dialogSlot.child?.instance?.dialogsConfig?.link ?: return
+                val url = link ?: return
 
                 if (value.isChecked) {
                     componentScope.launch {
@@ -550,23 +554,13 @@ class RealGameComponent(
             }
 
             LibTypeDialog.DIALOG_MESSAGE -> {
-                val oldConfig = dialogSlot.child?.configuration as? DialogsConfig
-                if (oldConfig != null && oldConfig.dialogsState == DialogsState.DIALOG_OUTPUT_VALUE) {
-                    dialogNavigation.activate(
-                        configuration = oldConfig.copy(
-                            isError = true,
-                            supportErrorValue = inputString
-                        )
+                dialogNavigation.activate(
+                    DialogsConfig(
+                        dialogsState = DialogsState.DIALOG_OUTPUT_VALUE,
+                        outputValue = inputString,
+                        outputState = OutputState.OUTPUT_SIMPLE_MSG
                     )
-                } else {
-                    dialogNavigation.activate(
-                        DialogsConfig(
-                            dialogsState = DialogsState.DIALOG_OUTPUT_VALUE,
-                            outputValue = inputString,
-                            outputState = OutputState.OUTPUT_SIMPLE_MSG
-                        )
-                    )
-                }
+                )
             }
 
             LibTypeDialog.DIALOG_ERROR -> {
